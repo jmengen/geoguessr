@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoGuessr diario</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 0 1rem; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; }
+  input { padding: .5rem; font-size: 1rem; flex: 1; min-width: 120px; }
+  button { padding: .5rem 1rem; font-size: 1rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
+  th, td { text-align: left; padding: .4rem; border-bottom: 1px solid #ddd; }
+  td:last-child, th:last-child { text-align: right; }
+  select { padding: .4rem; font-size: 1rem; }
+  h2 { margin-top: 2rem; font-size: 1.2rem; }
+  #modal { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; }
+  #modal div { background: #fff; padding: 1rem; border-radius: 8px; text-align: center; max-width: 90%; }
+  #modal img { max-width: 100%; border-radius: 6px; }
+  #msg { min-height: 1.2em; color: #b00; }
+</style>
+</head>
+<body>
+<h1>GeoGuessr diario</h1>
+<p>Hoy: <b id="hoy"></b></p>
+<form id="f">
+  <input id="name" placeholder="Nombre" required maxlength="30">
+  <input id="score" type="number" placeholder="Puntos" min="0" max="25000" required>
+  <button>Guardar</button>
+</form>
+<p id="msg"></p>
+<h2>Resumen</h2>
+<table>
+  <thead><tr><th>Nombre</th><th>Días</th><th>Promedio</th><th>Mejor</th></tr></thead>
+  <tbody id="resumen"></tbody>
+</table>
+<h2>Historial</h2>
+<select id="filtro"><option value="">Todos</option></select>
+<table>
+  <thead><tr><th>Fecha</th><th>Nombre</th><th>Puntos</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div id="modal"><div>
+  <img src="/felicitaciones.jpg" alt="">
+  <h2 id="puesto"></h2>
+  <button id="cerrar">Cerrar</button>
+</div></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $("hoy").textContent = new Date().toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" });
+  $("name").value = localStorage.getItem("name") || "";
+
+  let data = [];
+  const n = (x) => Math.round(x).toLocaleString("es-AR");
+  const row = (tbody, vals) => {
+    const tr = document.createElement("tr");
+    for (const v of vals) { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); }
+    tbody.appendChild(tr);
+  };
+
+  function render() {
+    const f = $("filtro").value.toLowerCase();
+    $("rows").innerHTML = "";
+    for (const s of data.filter((s) => !f || s.name.toLowerCase() === f))
+      row($("rows"), [s.date.split("-").reverse().join("/"), s.name, n(s.score)]);
+  }
+
+  async function load() {
+    data = await fetch("/api/scores").then((r) => r.json());
+    const people = {};
+    for (const s of data) (people[s.name.toLowerCase()] ??= { name: s.name, scores: [] }).scores.push(s.score);
+    const list = Object.values(people).map((p) => ({
+      ...p, avg: p.scores.reduce((a, b) => a + b, 0) / p.scores.length, best: Math.max(...p.scores),
+    })).sort((a, b) => b.avg - a.avg);
+
+    $("resumen").innerHTML = "";
+    for (const p of list) row($("resumen"), [p.name, p.scores.length, n(p.avg), n(p.best)]);
+
+    const sel = $("filtro").value;
+    $("filtro").innerHTML = '<option value="">Todos</option>';
+    for (const p of list) $("filtro").add(new Option(p.name, p.name.toLowerCase()));
+    $("filtro").value = sel;
+    render();
+  }
+  $("filtro").onchange = render;
+  $("cerrar").onclick = () => ($("modal").style.display = "none");
+
+  $("f").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("name").value.trim();
+    localStorage.setItem("name", name);
+    const r = await fetch("/api/scores", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, score: Number($("score").value) }),
+    });
+    const j = await r.json();
+    $("msg").textContent = r.ok ? "" : j.error;
+    if (r.ok) {
+      $("puesto").textContent = `¡Felicitaciones! Estás en el puesto ${j.rank} del día`;
+      $("modal").style.display = "flex";
+      $("score").value = "";
+      load();
+    }
+  };
+
+  load();
+</script>
+</body>
+</html>
